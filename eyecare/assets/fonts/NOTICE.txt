@@ -1,0 +1,4 @@
+Noto Sans SC (思源黑体 Variable Font: NotoSansSC-VF.ttf)
+Licensed under the SIL Open Font License, Version 1.1 (OFL-1.1).
+Copyright (c) Google / Adobe (Noto CJK / Source Han Sans project).
+Bundled so the UI renders with identical typography on any Windows 10/11 PC.
