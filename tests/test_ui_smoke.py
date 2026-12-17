@@ -64,6 +64,17 @@ class UiSmokeTests(unittest.TestCase):
             self.assertFalse(pm.isNull())
             self.assertEqual(pm.width(), panel.width())
             self.assertEqual(pm.height(), panel.height())
+            # Ensure panel height comfortably fits all labels without vertical text overlap
+            panel.show()
+            self.app.processEvents()
+            self.assertGreaterEqual(panel.height(), panel.minimumSizeHint().height())
+            for lbl in (*panel._title_labels, *panel._sub_labels):
+                self.assertGreaterEqual(
+                    lbl.height(),
+                    lbl.sizeHint().height(),
+                    f"Label vertically squeezed: {lbl.text()!r}",
+                )
+            panel.hide()
 
     def test_tray_panel_restores_and_remains_clickable_after_minimize(self) -> None:
         from PySide6.QtCore import Qt

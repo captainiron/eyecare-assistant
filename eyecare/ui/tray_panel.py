@@ -662,7 +662,7 @@ class TrayPanelWindow(QWidget):
     hidden = Signal()
 
     CARD_W = 342
-    CARD_H = 568
+    CARD_H = 592
     SHADOW_MARGIN = 16
 
     def __init__(self, config: AppConfig, palette: ThemePalette = WARM_LIGHT) -> None:
@@ -759,8 +759,8 @@ class TrayPanelWindow(QWidget):
         # 3. Settings Section Card
         self._settings_card = _GlassSectionCard(self._palette)
         settings_layout = QVBoxLayout(self._settings_card)
-        settings_layout.setContentsMargins(14, 12, 14, 12)
-        settings_layout.setSpacing(10)
+        settings_layout.setContentsMargins(14, 10, 14, 10)
+        settings_layout.setSpacing(9)
 
         # Interval quick presets
         self._interval_seg = WarmSegmentedControl(
@@ -907,7 +907,7 @@ class TrayPanelWindow(QWidget):
         row = QHBoxLayout()
         row.setSpacing(10)
         text_col = QVBoxLayout()
-        text_col.setSpacing(1)
+        text_col.setSpacing(2)
         t_lbl = QLabel(title)
         t_lbl.setFont(ui_font(12, QFont.Weight.Medium))
         s_lbl = QLabel(subtitle)
