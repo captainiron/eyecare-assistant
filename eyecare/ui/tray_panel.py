@@ -31,6 +31,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QPixmapCache,
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
@@ -658,6 +659,7 @@ class TrayPanelWindow(QWidget):
     sound_preset_changed = Signal(str)
     autostart_changed = Signal(bool)
     quit_requested = Signal()
+    hidden = Signal()
 
     CARD_W = 342
     CARD_H = 568
@@ -1168,6 +1170,12 @@ class TrayPanelWindow(QWidget):
                 self.hide()
                 self._last_hide_monotonic = time.monotonic()
         super().changeEvent(event)
+
+    def hideEvent(self, event) -> None:  # type: ignore[override]
+        self._backdrop = None
+        QPixmapCache.clear()
+        self.hidden.emit()
+        super().hideEvent(event)
 
     def paintEvent(self, event) -> None:  # type: ignore[override]
         painter = QPainter(self)

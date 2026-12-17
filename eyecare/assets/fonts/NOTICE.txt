@@ -1,4 +1,7 @@
-Noto Sans SC (思源黑体 Variable Font: NotoSansSC-VF.ttf)
+Noto Sans SC (Static Subsets: Regular, Medium, Bold)
+Copyright 2014-2024 Adobe / Google (The Noto Project Authors)
 Licensed under the SIL Open Font License, Version 1.1 (OFL-1.1).
-Copyright (c) Google / Adobe (Noto CJK / Source Han Sans project).
-Bundled so the UI renders with identical typography on any Windows 10/11 PC.
+https://scripts.sil.org/OFL
+https://github.com/notofonts/noto-cjk
+
+Subset generated via scripts/subset_font.py for minimal memory footprint.

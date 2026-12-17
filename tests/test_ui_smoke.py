@@ -22,8 +22,13 @@ class UiSmokeTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_bundled_noto_sans_sc_loads_and_maps_weights_safely(self) -> None:
-        font_file = bundled_fonts_dir() / "NotoSansSC-VF.ttf"
-        self.assertTrue(font_file.exists())
+        fonts_dir = bundled_fonts_dir()
+        for name in (
+            "NotoSansSC-Subset-Regular.ttf",
+            "NotoSansSC-Subset-Medium.ttf",
+            "NotoSansSC-Subset-Bold.ttf",
+        ):
+            self.assertTrue((fonts_dir / name).exists(), f"missing subset font {name}")
         family = load_bundled_fonts()
         self.assertEqual(family, "Noto Sans SC")
 
@@ -109,6 +114,34 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(panel._status_badge.text(), "已暂停")
         panel.apply_palette(WARM_DARK)
         self.assertEqual(panel._status_badge.text(), "已暂停")
+
+    def test_windows_release_backdrop_on_hide(self) -> None:
+        from PySide6.QtGui import QPixmap
+
+        cfg = AppConfig()
+        panel = TrayPanelWindow(config=cfg, palette=WARM_LIGHT)
+        panel_hidden: list[bool] = []
+        panel.hidden.connect(lambda: panel_hidden.append(True))
+        panel.set_preview_backdrop(QPixmap(32, 32))
+        panel.show()
+        self.app.processEvents()
+        self.assertIsNotNone(panel._backdrop)
+        panel.hide()
+        self.app.processEvents()
+        self.assertIsNone(panel._backdrop)
+        self.assertTrue(panel_hidden)
+
+        pill = DynamicPillWindow(palette=WARM_LIGHT)
+        pill_hidden: list[bool] = []
+        pill.hidden.connect(lambda: pill_hidden.append(True))
+        pill.set_preview_state(backdrop=QPixmap(32, 32))
+        pill.show()
+        self.app.processEvents()
+        self.assertIsNotNone(pill._backdrop)
+        pill.hide()
+        self.app.processEvents()
+        self.assertIsNone(pill._backdrop)
+        self.assertTrue(pill_hidden)
 
 
 if __name__ == "__main__":

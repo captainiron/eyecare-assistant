@@ -248,6 +248,16 @@ def _ensure_win32_apis() -> tuple[ctypes.WinDLL, ctypes.WinDLL, ctypes.WinDLL, c
         kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
         kernel32.CloseHandle.restype = wintypes.BOOL
 
+        kernel32.GetCurrentProcess.argtypes = []
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+
+        kernel32.SetProcessWorkingSetSize.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+        ]
+        kernel32.SetProcessWorkingSetSize.restype = wintypes.BOOL
+
         shell32.SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
         shell32.SHQueryUserNotificationState.restype = ctypes.c_long
 
@@ -302,6 +312,24 @@ def apply_no_activate_style(hwnd: int) -> bool:
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         )
         return True
+    except Exception:
+        return False
+
+
+def trim_process_working_set() -> bool:
+    """Hint Windows to trim idle cold pages from this process's working set."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        _, kernel32, _, _ = _ensure_win32_apis()
+        hproc = kernel32.GetCurrentProcess()
+        return bool(
+            kernel32.SetProcessWorkingSetSize(
+                hproc,
+                ctypes.c_size_t(-1),
+                ctypes.c_size_t(-1),
+            )
+        )
     except Exception:
         return False
 

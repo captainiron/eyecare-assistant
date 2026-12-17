@@ -20,6 +20,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QPixmapCache,
     QScreen,
 )
 from PySide6.QtWidgets import QWidget
@@ -59,6 +60,7 @@ class DynamicPillWindow(QWidget):
     snooze_requested = Signal()
     skip_requested = Signal()
     pause_requested = Signal()
+    hidden = Signal()
 
     CANVAS_W = 424
     CANVAS_H = 156
@@ -310,6 +312,12 @@ class DynamicPillWindow(QWidget):
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
         apply_no_activate_style(int(self.winId()))
+
+    def hideEvent(self, event) -> None:  # type: ignore[override]
+        self._backdrop = None
+        QPixmapCache.clear()
+        self.hidden.emit()
+        super().hideEvent(event)
 
     def _current_pill_rect(self) -> QRectF:
         eased_vis = _ease_out_cubic(self._visibility)

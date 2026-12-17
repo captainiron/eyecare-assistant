@@ -13,6 +13,7 @@ from eyecare.native.win32_api import (
     WS_CAPTION,
     WS_THICKFRAME,
     evaluate_fullscreen_geometry,
+    trim_process_working_set,
 )
 
 
@@ -103,6 +104,11 @@ class Win32FullscreenHeuristicsTests(unittest.TestCase):
         finally:
             second.release()
             first.release()
+
+    def test_trim_process_working_set_succeeds(self) -> None:
+        if not IS_WINDOWS:
+            self.skipTest("Win32 working set trim requires Windows")
+        self.assertTrue(trim_process_working_set())
 
 
 if __name__ == "__main__":

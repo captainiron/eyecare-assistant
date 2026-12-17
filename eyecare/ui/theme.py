@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 import sys
 
@@ -154,7 +155,11 @@ def lerp_color(a: QColor, b: QColor, t: float) -> QColor:
 
 
 _FALLBACK_FONT_FAMILY = "Microsoft YaHei UI"
-_BUNDLED_FONT_FILENAME = "NotoSansSC-VF.ttf"
+_BUNDLED_FONT_FILENAMES = (
+    "NotoSansSC-Subset-Regular.ttf",
+    "NotoSansSC-Subset-Medium.ttf",
+    "NotoSansSC-Subset-Bold.ttf",
+)
 _fonts_loaded = False
 _active_font_family = _FALLBACK_FONT_FAMILY
 
@@ -169,7 +174,7 @@ def bundled_fonts_dir() -> Path:
 
 
 def load_bundled_fonts() -> str:
-    """Register bundled Noto Sans SC once with Qt so every PC renders identically."""
+    """Register bundled lightweight static Noto Sans SC subset fonts once with Qt."""
     global _fonts_loaded, _active_font_family
     if _fonts_loaded:
         return _active_font_family
@@ -177,14 +182,21 @@ def load_bundled_fonts() -> str:
         return _active_font_family
 
     _fonts_loaded = True
-    font_path = bundled_fonts_dir() / _BUNDLED_FONT_FILENAME
-    if font_path.exists():
-        font_id = QFontDatabase.addApplicationFont(str(font_path))
-        if font_id != -1:
-            families = QFontDatabase.applicationFontFamilies(font_id)
-            if families:
-                _active_font_family = families[0]
-                return _active_font_family
+    fonts_dir = bundled_fonts_dir()
+    registered_families: list[str] = []
+    for filename in _BUNDLED_FONT_FILENAMES:
+        font_path = fonts_dir / filename
+        if font_path.exists():
+            font_id = QFontDatabase.addApplicationFont(str(font_path))
+            if font_id != -1:
+                registered_families.extend(QFontDatabase.applicationFontFamilies(font_id))
+
+    if "Noto Sans SC" in registered_families:
+        _active_font_family = "Noto Sans SC"
+        return _active_font_family
+    if registered_families:
+        _active_font_family = registered_families[0]
+        return _active_font_family
 
     if "Noto Sans SC" in QFontDatabase.families():
         _active_font_family = "Noto Sans SC"
@@ -193,15 +205,8 @@ def load_bundled_fonts() -> str:
     return _active_font_family
 
 
-def ui_font(
-    pixel_size: int,
-    weight: QFont.Weight = QFont.Weight.Normal,
-    numeric: bool = False,
-) -> QFont:
-    """Return the bundled Noto Sans SC UI font with safe weight mapping."""
-    family = load_bundled_fonts()
-    # NotoSansSC-VF defines Regular/Medium/Bold named instances; mapping DemiBold (600)
-    # to Bold avoids a Qt6/DirectWrite quirk that can mis-match DemiLight/Thin.
+@lru_cache(maxsize=64)
+def _cached_ui_font(family: str, pixel_size: int, weight: QFont.Weight) -> QFont:
     resolved_weight = weight
     if family == "Noto Sans SC" and weight == QFont.Weight.DemiBold:
         resolved_weight = QFont.Weight.Bold
@@ -212,3 +217,14 @@ def ui_font(
     font.setWeight(resolved_weight)
     font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     return font
+
+
+def ui_font(
+    pixel_size: int,
+    weight: QFont.Weight = QFont.Weight.Normal,
+    numeric: bool = False,
+) -> QFont:
+    """Return the bundled Noto Sans SC UI font with safe weight mapping and caching."""
+    del numeric  # Reserved for future tabular-numeral styling
+    family = load_bundled_fonts()
+    return QFont(_cached_ui_font(family, pixel_size, weight))

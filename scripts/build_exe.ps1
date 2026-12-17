@@ -43,6 +43,7 @@ Write-Host "正在打包独立 Windows 护眼助手 (.exe，含内嵌思源黑�
     --exclude-module PySide6.QtQuick `
     --exclude-module PySide6.QtQml `
     --exclude-module PySide6.QtMultimedia `
+    --exclude-module PySide6.QtNetwork `
     --exclude-module PySide6.QtSql `
     --exclude-module PySide6.QtTest `
     main.py

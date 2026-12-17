@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from PIL import Image, ImageFilter
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
@@ -34,6 +33,8 @@ def capture_frosted_backdrop(
         return None
 
     try:
+        from PIL import Image, ImageFilter
+
         screen_geo = target_screen.geometry()
         clipped = global_rect.intersected(screen_geo)
         if clipped.isEmpty():
