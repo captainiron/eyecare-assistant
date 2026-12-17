@@ -9,9 +9,19 @@ if (-not (Test-Path $Python)) {
 }
 
 Write-Host "检查 PyInstaller..." -ForegroundColor Cyan
-& $Python -m pip show pyinstaller | Out-Null
-if ($LASTEXITCODE -ne 0) {
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $Python -m pip show pyinstaller *> $null
+$hasPyInstaller = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prevEap
+if (-not $hasPyInstaller) {
     & $Python -m pip install pyinstaller
+}
+
+$IconPath = Join-Path $Root "eyecare\assets\app_icon.ico"
+$IconArgs = @()
+if (Test-Path $IconPath) {
+    $IconArgs = @("--icon", $IconPath)
 }
 
 Write-Host "正在打包独立 Windows 护眼助手 (.exe，含内嵌思源黑体)..." -ForegroundColor Cyan
@@ -20,7 +30,8 @@ Write-Host "正在打包独立 Windows 护眼助手 (.exe，含内嵌思源黑�
     --clean `
     --windowed `
     --onefile `
-    --name "护眼助手" `
+    --name "远眺护眼助手" `
+    @IconArgs `
     --add-data "eyecare\assets\fonts;eyecare\assets\fonts" `
     --exclude-module PySide6.QtWebEngineCore `
     --exclude-module PySide6.QtWebEngineWidgets `
@@ -32,6 +43,8 @@ Write-Host "正在打包独立 Windows 护眼助手 (.exe，含内嵌思源黑�
     --exclude-module PySide6.QtQuick `
     --exclude-module PySide6.QtQml `
     --exclude-module PySide6.QtMultimedia `
+    --exclude-module PySide6.QtSql `
+    --exclude-module PySide6.QtTest `
     main.py
 
-Write-Host "打包完成！输出文件：dist\护眼助手.exe" -ForegroundColor Green
+Write-Host "打包完成！输出文件：dist\远眺护眼助手.exe" -ForegroundColor Green

@@ -7,7 +7,9 @@ import wave
 
 from eyecare.native.sound import VALID_SOUND_PRESETS, _synthesize_preset
 from eyecare.native.win32_api import (
+    IS_WINDOWS,
     Rect,
+    SingleInstanceGuard,
     WS_CAPTION,
     WS_THICKFRAME,
     evaluate_fullscreen_geometry,
@@ -86,6 +88,21 @@ class Win32FullscreenHeuristicsTests(unittest.TestCase):
                     self.assertLess(peak, int(32767 * 0.13), f"preset {preset} too loud")
                     self.assertLess(abs(samples[0]), 20)
                     self.assertLess(abs(samples[-1]), 20)
+
+    def test_single_instance_guard_blocks_duplicate_mutex(self) -> None:
+        if not IS_WINDOWS:
+            self.skipTest("Win32 mutex test requires Windows")
+        import uuid
+
+        mutex_name = f"Local\\EyeCareAssistant_Test_{uuid.uuid4().hex}"
+        first = SingleInstanceGuard(name=mutex_name)
+        second = SingleInstanceGuard(name=mutex_name)
+        try:
+            self.assertTrue(first.acquire())
+            self.assertFalse(second.acquire())
+        finally:
+            second.release()
+            first.release()
 
 
 if __name__ == "__main__":

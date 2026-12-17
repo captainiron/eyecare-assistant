@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import sys
 import time
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
@@ -24,7 +25,11 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from eyecare.core.messages import WarmMessage
-from eyecare.native.win32_api import apply_no_activate_style, get_foreground_window_center
+from eyecare.native.win32_api import (
+    apply_no_activate_style,
+    get_foreground_monitor_rect,
+    get_foreground_window_center,
+)
 from eyecare.ui.glass_effect import capture_frosted_backdrop, paint_warm_glass_card
 from eyecare.ui.theme import ThemePalette, WARM_LIGHT, lerp_color, ui_font
 
@@ -95,6 +100,7 @@ class DynamicPillWindow(QWidget):
         self._pointer_inside_pill = False
         self._action_buttons: list[_PillAction] = []
         self._last_tick_time = time.monotonic()
+        self._last_screen_key: tuple[str, float] | None = None
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -127,22 +133,43 @@ class DynamicPillWindow(QWidget):
             self.update()
 
     def _pick_target_screen(self) -> QScreen | None:
+        screens = QGuiApplication.screens()
+
+        # 1. Prefer exact physical monitor match via Win32 MonitorFromWindow
+        mon_rect = get_foreground_monitor_rect()
+        if mon_rect is not None:
+            for screen in screens:
+                geo = screen.geometry()
+                dpr = screen.devicePixelRatio() or 1.0
+                phys_w = round(geo.width() * dpr)
+                phys_h = round(geo.height() * dpr)
+                # Qt6 on Windows keeps screen.geometry().topLeft() in native virtual coords
+                if (
+                    abs(geo.x() - mon_rect.left) <= 2
+                    and abs(geo.y() - mon_rect.top) <= 2
+                    and abs(phys_w - mon_rect.width) <= 2
+                    and abs(phys_h - mon_rect.height) <= 2
+                ):
+                    return screen
+
+        # 2. Fallback: match foreground window center against physical rects first
         fg_center = get_foreground_window_center()
         if fg_center is not None:
-            for screen in QGuiApplication.screens():
+            for screen in screens:
                 geo = screen.geometry()
-                dpr = screen.devicePixelRatio()
-                # Compare in both logical and physical spaces safely
-                if geo.contains(fg_center[0], fg_center[1]):
-                    return screen
+                dpr = screen.devicePixelRatio() or 1.0
                 phys = QRect(
-                    int(geo.x() * dpr),
-                    int(geo.y() * dpr),
-                    int(geo.width() * dpr),
-                    int(geo.height() * dpr),
+                    geo.x(),
+                    geo.y(),
+                    round(geo.width() * dpr),
+                    round(geo.height() * dpr),
                 )
                 if phys.contains(fg_center[0], fg_center[1]):
                     return screen
+            for screen in screens:
+                if screen.geometry().contains(fg_center[0], fg_center[1]):
+                    return screen
+
         cursor_screen = QGuiApplication.screenAt(QCursor.pos())
         return cursor_screen or QGuiApplication.primaryScreen()
 
@@ -150,6 +177,23 @@ class DynamicPillWindow(QWidget):
         screen = self._pick_target_screen()
         if screen is None:
             return
+        screen_key = (screen.name(), round(float(screen.devicePixelRatio() or 1.0), 3))
+        if (
+            not self.isVisible()
+            and self._last_screen_key is not None
+            and screen_key != self._last_screen_key
+            and sys.platform == "win32"
+            and self.internalWinId()
+        ):
+            self.destroy(True, False)
+            self.setFixedSize(self.CANVAS_W, self.CANVAS_H)
+            self.resize(self.CANVAS_W, self.CANVAS_H)
+        if not self.isVisible():
+            self.winId()
+            if self.windowHandle() is not None:
+                self.windowHandle().setScreen(screen)
+        self._last_screen_key = screen_key
+
         avail = screen.availableGeometry()
         win_x = avail.x() + (avail.width() - self.CANVAS_W) // 2
         win_y = avail.y() + 12 - self.TOP_REST_Y

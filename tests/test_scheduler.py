@@ -134,6 +134,33 @@ class SchedulerTests(unittest.TestCase):
         self.assertIn(SchedulerEvent.BREAK_STARTED, ev)
         self.assertEqual(sched.state, SchedulerState.BREAK_ACTIVE)
 
+    def test_user_away_pauses_and_resets_cycle_after_break_duration(self) -> None:
+        cfg = self._make_config(interval=1, break_secs=5, dnd=True)
+        sched = EyeCareScheduler(cfg)
+
+        # Work for 40 seconds (20s left)
+        for _ in range(40):
+            sched.tick()
+        self.assertEqual(sched.snapshot().work_remaining_seconds, 20)
+
+        # User locks screen for 3 seconds (< break_secs): countdown pauses without triggering break
+        for _ in range(3):
+            self.assertEqual(sched.tick(is_user_away=True), [])
+        self.assertEqual(sched.state, SchedulerState.WORKING)
+        self.assertEqual(sched.snapshot().work_remaining_seconds, 20)
+
+        # Stay away for 2 more seconds (total 5s == break_secs): resets to fresh work cycle
+        self.assertEqual(sched.tick(is_user_away=True), [])
+        ev = sched.tick(is_user_away=True)
+        self.assertIn(SchedulerEvent.STATE_CHANGED, ev)
+        self.assertEqual(sched.state, SchedulerState.WORKING)
+        self.assertEqual(sched.snapshot().work_remaining_seconds, 60)
+
+        # Returning from lock screen does NOT trigger an immediate break
+        self.assertEqual(sched.tick(is_user_away=False), [])
+        self.assertEqual(sched.state, SchedulerState.WORKING)
+        self.assertEqual(sched.snapshot().work_remaining_seconds, 59)
+
 
 if __name__ == "__main__":
     unittest.main()

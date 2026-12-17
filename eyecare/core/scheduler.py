@@ -58,6 +58,7 @@ class EyeCareScheduler:
         self._saved_work_remaining: int | None = None
         self._fullscreen_grace_remaining = self.FULLSCREEN_EXIT_GRACE_SECONDS
         self._last_is_fullscreen = False
+        self._away_seconds = 0
 
     @property
     def state(self) -> SchedulerState:
@@ -95,9 +96,31 @@ class EyeCareScheduler:
             return [SchedulerEvent.STATE_CHANGED, SchedulerEvent.FULLSCREEN_DEFERRED]
         return self._start_break()
 
-    def tick(self, is_fullscreen: bool = False) -> list[SchedulerEvent]:
+    def tick(self, is_fullscreen: bool = False, is_user_away: bool = False) -> list[SchedulerEvent]:
         """Advance scheduler by exactly one second."""
-        self._last_is_fullscreen = bool(is_fullscreen)
+        self._last_is_fullscreen = bool(is_fullscreen) and not bool(is_user_away)
+
+        if is_user_away:
+            self._away_seconds += 1
+            if self._state in (SchedulerState.BREAK_ACTIVE, SchedulerState.BREAK_COMPLETED):
+                self._break_remaining = 0
+                self._reset_work_cycle()
+                return [SchedulerEvent.STATE_CHANGED, SchedulerEvent.BREAK_DISMISSED]
+            if self._state in (
+                SchedulerState.WORKING,
+                SchedulerState.SNOOZED,
+                SchedulerState.DEFERRED_FULLSCREEN,
+            ):
+                if self._away_seconds >= self._config.break_seconds:
+                    changed = (
+                        self._state != SchedulerState.WORKING
+                        or self._work_remaining != self._config.interval_minutes * 60
+                    )
+                    self._reset_work_cycle()
+                    return [SchedulerEvent.STATE_CHANGED] if changed else []
+                return []
+        else:
+            self._away_seconds = 0
 
         if self._state == SchedulerState.WORKING:
             self._work_remaining -= 1

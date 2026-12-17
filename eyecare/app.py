@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 from pathlib import Path
 import sys
 
@@ -18,6 +19,7 @@ from eyecare.native.win32_api import (
     SingleInstanceGuard,
     get_autostart_enabled,
     is_fullscreen_active,
+    is_user_away,
     is_windows_dark_mode,
     set_autostart_enabled,
 )
@@ -119,8 +121,23 @@ class EyeCareController(QObject):
         self._panel.show_near_tray(self._tray.geometry())
 
     def _on_second_tick(self) -> None:
-        fullscreen = is_fullscreen_active() if self._config.fullscreen_dnd else False
-        events = self._scheduler.tick(is_fullscreen=fullscreen)
+        today_str = date.today().isoformat()
+        if self._config.stats_date != today_str:
+            self._config.normalize(today_str)
+
+        user_away = is_user_away()
+        need_fullscreen_check = (
+            self._config.fullscreen_dnd
+            and not user_away
+            and self._scheduler.state
+            in (
+                SchedulerState.WORKING,
+                SchedulerState.SNOOZED,
+                SchedulerState.DEFERRED_FULLSCREEN,
+            )
+        )
+        fullscreen = is_fullscreen_active() if need_fullscreen_check else False
+        events = self._scheduler.tick(is_fullscreen=fullscreen, is_user_away=user_away)
         self._handle_events(events)
         self._sync_ui()
 

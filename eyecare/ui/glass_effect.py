@@ -35,18 +35,23 @@ def capture_frosted_backdrop(
 
     try:
         screen_geo = target_screen.geometry()
-        local_x = global_rect.x() - screen_geo.x()
-        local_y = global_rect.y() - screen_geo.y()
+        clipped = global_rect.intersected(screen_geo)
+        if clipped.isEmpty():
+            return None
+
+        local_x = clipped.x() - screen_geo.x()
+        local_y = clipped.y() - screen_geo.y()
         raw_pm = target_screen.grabWindow(
             0,
             local_x,
             local_y,
-            global_rect.width(),
-            global_rect.height(),
+            clipped.width(),
+            clipped.height(),
         )
         if raw_pm.isNull() or raw_pm.width() <= 0 or raw_pm.height() <= 0:
             return None
 
+        dpr = raw_pm.devicePixelRatio() or 1.0
         qimg = raw_pm.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
         width, height = qimg.width(), qimg.height()
         raw_bytes = bytes(qimg.constBits())
@@ -59,6 +64,22 @@ def capture_frosted_backdrop(
             qimg.bytesPerLine(),
             1,
         ).copy()
+
+        # If global_rect extended outside screen_geo (e.g. top-edge slide offset),
+        # pad the grabbed image to full global_rect size so the backdrop aligns 1:1.
+        full_w = max(width, int(round(global_rect.width() * dpr)))
+        full_h = max(height, int(round(global_rect.height() * dpr)))
+        if full_w != width or full_h != height:
+            pad_x = max(0, int(round((clipped.x() - global_rect.x()) * dpr)))
+            pad_y = max(0, int(round((clipped.y() - global_rect.y()) * dpr)))
+            padded = Image.new("RGBA", (full_w, full_h), (0, 0, 0, 0))
+            padded.paste(pil_img, (pad_x, pad_y))
+            # Replicate top/edge row into overhang so Gaussian blur never bleeds black/transparent
+            if pad_y > 0 and height > 0:
+                top_strip = pil_img.crop((0, 0, width, 1)).resize((width, pad_y), Image.Resampling.NEAREST)
+                padded.paste(top_strip, (pad_x, 0))
+            pil_img = padded
+            width, height = full_w, full_h
 
         # Half-scale blur -> smooth bilinear upsample yields silky acrylic glass in < 3ms
         small_w = max(1, width // 2)
@@ -78,7 +99,7 @@ def capture_frosted_backdrop(
             QImage.Format.Format_RGBA8888,
         ).copy()
         out_pm = QPixmap.fromImage(out_img)
-        out_pm.setDevicePixelRatio(raw_pm.devicePixelRatio())
+        out_pm.setDevicePixelRatio(dpr)
         return out_pm
     except Exception:
         return None

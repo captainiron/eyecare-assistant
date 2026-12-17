@@ -39,7 +39,6 @@ QUNS_BUSY = 2
 QUNS_RUNNING_D3D_FULL_SCREEN = 3
 QUNS_PRESENTATION_MODE = 4
 _DEFINITE_FULLSCREEN_QUNS = {
-    QUNS_NOT_PRESENT,
     QUNS_RUNNING_D3D_FULL_SCREEN,
     QUNS_PRESENTATION_MODE,
 }
@@ -141,29 +140,140 @@ def evaluate_fullscreen_geometry(
     return not (has_standard_caption and has_resizable_frame)
 
 
+_WIN32_APIS_CONFIGURED = False
+_USER32: ctypes.WinDLL | None = None
+_KERNEL32: ctypes.WinDLL | None = None
+_SHELL32: ctypes.WinDLL | None = None
+_DWMAPI: ctypes.WinDLL | None = None
+
+
+def _ensure_win32_apis() -> tuple[ctypes.WinDLL, ctypes.WinDLL, ctypes.WinDLL, ctypes.WinDLL]:
+    """Lazily load Win32 DLLs with explicit 64-bit safe argtypes/restype declarations."""
+    global _WIN32_APIS_CONFIGURED, _USER32, _KERNEL32, _SHELL32, _DWMAPI
+    if not _WIN32_APIS_CONFIGURED:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+
+        user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.IsIconic.restype = wintypes.BOOL
+
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.ShowWindow.restype = wintypes.BOOL
+
+        user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+        user32.AttachThreadInput.argtypes = [
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.BOOL,
+        ]
+        user32.AttachThreadInput.restype = wintypes.BOOL
+
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.SetWindowPos.restype = wintypes.BOOL
+
+        user32.BringWindowToTop.argtypes = [wintypes.HWND]
+        user32.BringWindowToTop.restype = wintypes.BOOL
+
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+
+        user32.SetActiveWindow.argtypes = [wintypes.HWND]
+        user32.SetActiveWindow.restype = wintypes.HWND
+
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetClassNameW.restype = ctypes.c_int
+
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(_RECT)]
+        user32.GetWindowRect.restype = wintypes.BOOL
+
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.MonitorFromWindow.restype = wintypes.HMONITOR
+
+        user32.GetMonitorInfoW.argtypes = [
+            wintypes.HMONITOR,
+            ctypes.POINTER(_MONITORINFO),
+        ]
+        user32.GetMonitorInfoW.restype = wintypes.BOOL
+
+        if ctypes.sizeof(ctypes.c_void_p) == 8:
+            user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+            user32.SetWindowLongPtrW.argtypes = [
+                wintypes.HWND,
+                ctypes.c_int,
+                ctypes.c_ssize_t,
+            ]
+            user32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+        else:
+            user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+            user32.GetWindowLongW.restype = ctypes.c_long
+            user32.SetWindowLongW.argtypes = [
+                wintypes.HWND,
+                ctypes.c_int,
+                ctypes.c_long,
+            ]
+            user32.SetWindowLongW.restype = ctypes.c_long
+
+        kernel32.GetCurrentThreadId.argtypes = []
+        kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+        kernel32.CreateMutexW.argtypes = [
+            ctypes.c_void_p,
+            wintypes.BOOL,
+            wintypes.LPCWSTR,
+        ]
+        kernel32.CreateMutexW.restype = wintypes.HANDLE
+
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        shell32.SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
+        shell32.SHQueryUserNotificationState.restype = ctypes.c_long
+
+        dwmapi.DwmGetWindowAttribute.argtypes = [
+            wintypes.HWND,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+
+        _USER32, _KERNEL32, _SHELL32, _DWMAPI = user32, kernel32, shell32, dwmapi
+        _WIN32_APIS_CONFIGURED = True
+
+    return _USER32, _KERNEL32, _SHELL32, _DWMAPI  # type: ignore[return-value]
+
+
 def _get_window_long_ptr(hwnd: int, index: int) -> int:
-    user32 = ctypes.windll.user32
-    if ctypes.sizeof(ctypes.c_void_p) == 8:
-        fn = user32.GetWindowLongPtrW
-        fn.argtypes = [wintypes.HWND, ctypes.c_int]
-        fn.restype = ctypes.c_ssize_t
-    else:
-        fn = user32.GetWindowLongW
-        fn.argtypes = [wintypes.HWND, ctypes.c_int]
-        fn.restype = ctypes.c_long
+    user32, _, _, _ = _ensure_win32_apis()
+    fn = user32.GetWindowLongPtrW if ctypes.sizeof(ctypes.c_void_p) == 8 else user32.GetWindowLongW
     return int(fn(wintypes.HWND(hwnd), index))
 
 
 def _set_window_long_ptr(hwnd: int, index: int, value: int) -> int:
-    user32 = ctypes.windll.user32
-    if ctypes.sizeof(ctypes.c_void_p) == 8:
-        fn = user32.SetWindowLongPtrW
-        fn.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
-        fn.restype = ctypes.c_ssize_t
-    else:
-        fn = user32.SetWindowLongW
-        fn.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-        fn.restype = ctypes.c_long
+    user32, _, _, _ = _ensure_win32_apis()
+    fn = user32.SetWindowLongPtrW if ctypes.sizeof(ctypes.c_void_p) == 8 else user32.SetWindowLongW
     return int(fn(wintypes.HWND(hwnd), index, value))
 
 
@@ -176,22 +286,12 @@ def apply_no_activate_style(hwnd: int) -> bool:
     if not IS_WINDOWS or not hwnd:
         return False
     try:
+        user32, _, _, _ = _ensure_win32_apis()
         ex_style = _get_window_long_ptr(hwnd, GWL_EXSTYLE)
         desired = ex_style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
         if desired != ex_style:
             _set_window_long_ptr(hwnd, GWL_EXSTYLE, desired)
 
-        user32 = ctypes.windll.user32
-        user32.SetWindowPos.argtypes = [
-            wintypes.HWND,
-            ctypes.c_void_p,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            wintypes.UINT,
-        ]
-        user32.SetWindowPos.restype = wintypes.BOOL
         user32.SetWindowPos(
             wintypes.HWND(hwnd),
             HWND_TOPMOST,
@@ -206,28 +306,50 @@ def apply_no_activate_style(hwnd: int) -> bool:
         return False
 
 
-def force_foreground_window(hwnd: int) -> bool:
-    """Reliably restore and foreground a tray flyout window on Windows 11.
+def is_window_iconic(hwnd: int) -> bool:
+    """Return True if the native Win32 HWND is currently in iconic/minimized state."""
+    if not IS_WINDOWS or not hwnd:
+        return False
+    try:
+        user32, _, _, _ = _ensure_win32_apis()
+        return bool(user32.IsIconic(wintypes.HWND(hwnd)))
+    except Exception:
+        return False
 
-    Windows' foreground lock often silently blocks plain SetForegroundWindow()
-    when a tray utility opens a flyout after another app held focus. Briefly
-    attaching input queues with the current foreground thread allows clean
-    activation so the flyout immediately accepts mouse clicks and dismisses
-    reliably on outside click.
+
+def force_foreground_window(hwnd: int) -> bool:
+    """Reliably restore and foreground a tray flyout window on Windows 10/11.
+
+    First attempts standard SetForegroundWindow() (which Windows allows natively
+    after a tray icon click). Only falls back to AttachThreadInput() if Windows'
+    foreground lock actually blocked activation, avoiding input-queue side effects
+    with Shell_TrayWnd during tray clicks.
     """
     if not IS_WINDOWS or not hwnd:
         return False
     try:
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
+        user32, kernel32, _, _ = _ensure_win32_apis()
         target = wintypes.HWND(hwnd)
 
         if user32.IsIconic(target):
             user32.ShowWindow(target, SW_RESTORE)
-        else:
-            user32.ShowWindow(target, SW_SHOW)
+
+        user32.SetWindowPos(
+            target,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        )
+        user32.BringWindowToTop(target)
+        user32.SetForegroundWindow(target)
 
         fg_hwnd = user32.GetForegroundWindow()
+        if fg_hwnd and int(fg_hwnd) == int(hwnd):
+            return True
+
         cur_tid = kernel32.GetCurrentThreadId()
         fg_tid = 0
         attached = False
@@ -238,25 +360,6 @@ def force_foreground_window(hwnd: int) -> bool:
                 attached = bool(user32.AttachThreadInput(fg_tid, cur_tid, True))
 
         try:
-            user32.SetWindowPos.argtypes = [
-                wintypes.HWND,
-                ctypes.c_void_p,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_int,
-                wintypes.UINT,
-            ]
-            user32.SetWindowPos.restype = wintypes.BOOL
-            user32.SetWindowPos(
-                target,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-            )
             user32.BringWindowToTop(target)
             user32.SetForegroundWindow(target)
             user32.SetActiveWindow(target)
@@ -272,7 +375,7 @@ def _query_user_notification_state() -> int | None:
     if not IS_WINDOWS:
         return None
     try:
-        shell32 = ctypes.windll.shell32
+        _, _, shell32, _ = _ensure_win32_apis()
         state = ctypes.c_int(0)
         hr = shell32.SHQueryUserNotificationState(ctypes.byref(state))
         if hr == 0:
@@ -282,11 +385,15 @@ def _query_user_notification_state() -> int | None:
     return None
 
 
+def is_user_away() -> bool:
+    """Return True when the screen is locked, screensaver is active, or session is inactive."""
+    return _query_user_notification_state() == QUNS_NOT_PRESENT
+
+
 def _get_visible_window_rect(hwnd: int) -> Rect | None:
-    user32 = ctypes.windll.user32
+    user32, _, _, dwmapi = _ensure_win32_apis()
     rect = _RECT()
     try:
-        dwmapi = ctypes.windll.dwmapi
         hr = dwmapi.DwmGetWindowAttribute(
             wintypes.HWND(hwnd),
             wintypes.DWORD(DWMWA_EXTENDED_FRAME_BOUNDS),
@@ -309,11 +416,13 @@ def is_fullscreen_active(own_pid: int | None = None) -> bool:
         return False
 
     quns = _query_user_notification_state()
+    if quns == QUNS_NOT_PRESENT:
+        return False
     if quns in _DEFINITE_FULLSCREEN_QUNS:
         return True
 
     try:
-        user32 = ctypes.windll.user32
+        user32, _, _, _ = _ensure_win32_apis()
         hwnd = user32.GetForegroundWindow()
         if not hwnd:
             return quns == QUNS_BUSY
@@ -367,12 +476,38 @@ def is_fullscreen_active(own_pid: int | None = None) -> bool:
         return quns == QUNS_BUSY
 
 
+def get_foreground_monitor_rect() -> Rect | None:
+    """Return the physical monitor Rect hosting the active foreground window."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        user32, _, _, _ = _ensure_win32_apis()
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return None
+        monitor = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+        if not monitor:
+            return None
+        info = _MONITORINFO()
+        info.cbSize = ctypes.sizeof(_MONITORINFO)
+        if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return None
+        return Rect(
+            info.rcMonitor.left,
+            info.rcMonitor.top,
+            info.rcMonitor.right,
+            info.rcMonitor.bottom,
+        )
+    except Exception:
+        return None
+
+
 def get_foreground_window_center() -> tuple[int, int] | None:
     """Return physical screen (x, y) center of the active foreground window, if any."""
     if not IS_WINDOWS:
         return None
     try:
-        user32 = ctypes.windll.user32
+        user32, _, _, _ = _ensure_win32_apis()
         hwnd = user32.GetForegroundWindow()
         if not hwnd or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
             return None
@@ -457,21 +592,17 @@ class SingleInstanceGuard:
         if not IS_WINDOWS:
             return True
         try:
-            kernel32 = ctypes.windll.kernel32
-            kernel32.CreateMutexW.argtypes = [
-                ctypes.c_void_p,
-                wintypes.BOOL,
-                wintypes.LPCWSTR,
-            ]
-            kernel32.CreateMutexW.restype = wintypes.HANDLE
+            _, kernel32, _, _ = _ensure_win32_apis()
+            ctypes.set_last_error(0)
             handle = kernel32.CreateMutexW(None, False, self._name)
-            last_err = ctypes.windll.kernel32.GetLastError()
+            last_err = ctypes.get_last_error()
             if not handle:
                 return True
-            self._handle = int(handle)
             if last_err == ERROR_ALREADY_EXISTS:
                 self._already_running = True
+                kernel32.CloseHandle(wintypes.HANDLE(handle))
                 return False
+            self._handle = int(handle)
             return True
         except Exception:
             return True
@@ -479,7 +610,8 @@ class SingleInstanceGuard:
     def release(self) -> None:
         if IS_WINDOWS and self._handle:
             try:
-                ctypes.windll.kernel32.CloseHandle(wintypes.HANDLE(self._handle))
+                _, kernel32, _, _ = _ensure_win32_apis()
+                kernel32.CloseHandle(wintypes.HANDLE(self._handle))
             except Exception:
                 pass
             self._handle = None

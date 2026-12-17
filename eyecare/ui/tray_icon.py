@@ -127,7 +127,8 @@ class EyeCareTrayIcon(QSystemTrayIcon):
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            self.panel_toggle_requested.emit()
+            # Defer to next tick so Shell_TrayWnd finishes its click cycle before panel activation
+            QTimer.singleShot(0, self.panel_toggle_requested.emit)
 
     def sync_state(self, snapshot: SchedulerSnapshot, config: AppConfig) -> None:
         if snapshot.state != self._last_state:
@@ -147,6 +148,8 @@ class EyeCareTrayIcon(QSystemTrayIcon):
             status_line = "提醒已暂停"
         elif snapshot.state == SchedulerState.BREAK_ACTIVE:
             status_line = f"正在远眺放松 · 剩余 {snapshot.break_remaining_seconds} 秒"
+        elif snapshot.state == SchedulerState.BREAK_COMPLETED:
+            status_line = "远眺完成 · 双眼已放松"
         else:
             mins, secs = divmod(snapshot.work_remaining_seconds, 60)
             status_line = f"距离下次远眺 {mins:02d}:{secs:02d}"

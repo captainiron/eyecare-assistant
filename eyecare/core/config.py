@@ -9,8 +9,9 @@ import os
 from pathlib import Path
 from typing import Callable
 
+from eyecare.native.sound import DEFAULT_SOUND_PRESET, VALID_SOUND_PRESETS
+
 VALID_THEMES = ("auto", "light", "dark")
-VALID_SOUND_PRESETS = ("warm_chord", "singing_bowl", "water_drop", "bamboo_chime")
 
 
 def _clamp_int(value: object, default: int, minimum: int, maximum: int) -> int:
@@ -31,7 +32,7 @@ class AppConfig:
     fullscreen_dnd: bool = True
     theme_mode: str = "auto"  # "auto" | "light" | "dark"
     sound_enabled: bool = False
-    sound_preset: str = "warm_chord"
+    sound_preset: str = DEFAULT_SOUND_PRESET
     autostart: bool = False
     stats_date: str = ""
     today_completed: int = 0
@@ -47,7 +48,7 @@ class AppConfig:
             self.theme_mode = "auto"
         self.sound_enabled = bool(self.sound_enabled)
         if self.sound_preset not in VALID_SOUND_PRESETS:
-            self.sound_preset = "warm_chord"
+            self.sound_preset = DEFAULT_SOUND_PRESET
         self.autostart = bool(self.autostart)
         self.today_completed = _clamp_int(self.today_completed, 0, 0, 9999)
         self.today_rest_seconds = _clamp_int(self.today_rest_seconds, 0, 0, 86400)

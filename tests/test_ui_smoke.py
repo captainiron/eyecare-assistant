@@ -92,6 +92,24 @@ class UiSmokeTests(unittest.TestCase):
             pm = icon.pixmap(32, 32)
             self.assertFalse(pm.isNull())
 
+    def test_break_completed_headline_and_palette_preserves_status_badge(self) -> None:
+        cfg = AppConfig(interval_minutes=1, break_seconds=5)
+        sched = EyeCareScheduler(cfg)
+        sched.trigger_now()
+        for _ in range(5):
+            sched.tick()
+        self.assertEqual(sched.state, SchedulerState.BREAK_COMPLETED)
+
+        panel = TrayPanelWindow(config=cfg, palette=WARM_LIGHT)
+        panel.sync_state(sched.snapshot(), cfg)
+        self.assertIn("远眺完成", panel._hero_headline.text())
+
+        sched.pause(minutes=60)
+        panel.sync_state(sched.snapshot(), cfg)
+        self.assertEqual(panel._status_badge.text(), "已暂停")
+        panel.apply_palette(WARM_DARK)
+        self.assertEqual(panel._status_badge.text(), "已暂停")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
+import sys
 import time
 from typing import Any
 
@@ -44,7 +47,7 @@ from PySide6.QtWidgets import (
 from eyecare.core.config import AppConfig
 from eyecare.core.scheduler import SchedulerSnapshot, SchedulerState
 from eyecare.native.sound import SOUND_PRESETS
-from eyecare.native.win32_api import force_foreground_window
+from eyecare.native.win32_api import force_foreground_window, is_window_iconic
 from eyecare.ui.glass_effect import capture_frosted_backdrop, paint_warm_glass_card
 from eyecare.ui.theme import ThemePalette, WARM_LIGHT, ui_font
 
@@ -657,7 +660,7 @@ class TrayPanelWindow(QWidget):
     quit_requested = Signal()
 
     CARD_W = 342
-    CARD_H = 590
+    CARD_H = 568
     SHADOW_MARGIN = 16
 
     def __init__(self, config: AppConfig, palette: ThemePalette = WARM_LIGHT) -> None:
@@ -668,6 +671,8 @@ class TrayPanelWindow(QWidget):
         self._last_show_monotonic = 0.0
         self._last_badge_key: tuple[SchedulerState, str] | None = None
         self._is_paused = False
+        self._needs_native_recreate = False
+        self._last_screen_key: tuple[str, float] | None = None
         self._dividers: list[_DividerLine] = []
         self._title_labels: list[QLabel] = []
         self._sub_labels: list[QLabel] = []
@@ -698,7 +703,7 @@ class TrayPanelWindow(QWidget):
         header = QHBoxLayout()
         header.setSpacing(9)
         self._brand_badge = WarmBrandBadge(self._palette)
-        self._app_title = QLabel("远眺 · 护眼助手")
+        self._app_title = QLabel("远眺")
         self._app_title.setFont(ui_font(14, QFont.Weight.DemiBold))
         self._title_labels.append(self._app_title)
 
@@ -755,33 +760,23 @@ class TrayPanelWindow(QWidget):
         settings_layout.setContentsMargins(14, 12, 14, 12)
         settings_layout.setSpacing(10)
 
-        # Interval stepper + quick presets
-        self._interval_stepper = WarmStepperPill(1, 120, step=1, suffix=" 分钟", palette=self._palette)
-        self._interval_stepper.set_value(config.interval_minutes)
-        self._interval_stepper.value_changed.connect(self.interval_changed.emit)
+        # Interval quick presets
         self._interval_seg = WarmSegmentedControl(
             [(5, "5分"), (10, "10分"), (20, "20分"), (30, "30分"), (45, "45分")],
             self._palette,
         )
         self._interval_seg.set_value(config.interval_minutes)
         self._interval_seg.value_changed.connect(lambda v: self.interval_changed.emit(int(v)))
-        settings_layout.addLayout(
-            self._make_preset_stepper_block("提醒间隔", self._interval_stepper, self._interval_seg)
-        )
+        settings_layout.addLayout(self._make_preset_block("提醒间隔", self._interval_seg))
 
-        # Break duration stepper + quick presets
-        self._break_stepper = WarmStepperPill(5, 120, step=5, suffix=" 秒", palette=self._palette)
-        self._break_stepper.set_value(config.break_seconds)
-        self._break_stepper.value_changed.connect(self.break_seconds_changed.emit)
+        # Break duration quick presets
         self._break_seg = WarmSegmentedControl(
             [(10, "10秒"), (20, "20秒"), (30, "30秒"), (45, "45秒"), (60, "60秒")],
             self._palette,
         )
         self._break_seg.set_value(config.break_seconds)
         self._break_seg.value_changed.connect(lambda v: self.break_seconds_changed.emit(int(v)))
-        settings_layout.addLayout(
-            self._make_preset_stepper_block("远眺时长", self._break_stepper, self._break_seg)
-        )
+        settings_layout.addLayout(self._make_preset_block("远眺时长", self._break_seg))
 
         # Theme mode segmented control
         self._theme_seg = WarmSegmentedControl(
@@ -856,38 +851,37 @@ class TrayPanelWindow(QWidget):
 
         # 4. Footer Row
         footer = QHBoxLayout()
-        self._footer_hint = QLabel(f"每 {config.interval_minutes} 分钟远眺 {config.break_seconds} 秒 · 不抢焦点")
-        self._footer_hint.setFont(ui_font(10))
+        footer.setContentsMargins(2, 0, 2, 0)
+        footer.setSpacing(8)
+        self._footer_hint = QLabel(f"每 {config.interval_minutes} 分钟远眺 {config.break_seconds} 秒")
+        self._footer_hint.setFont(ui_font(11))
+        self._footer_hint.setFixedHeight(22)
+        self._footer_hint.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         self._sub_labels.append(self._footer_hint)
 
         self._quit_btn = QPushButton("退出助手")
         self._quit_btn.setFlat(True)
+        self._quit_btn.setFixedHeight(22)
         self._quit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._quit_btn.setFont(ui_font(11))
         self._quit_btn.clicked.connect(self.quit_requested.emit)
 
-        footer.addWidget(self._footer_hint)
+        footer.addWidget(self._footer_hint, 0, Qt.AlignmentFlag.AlignVCenter)
         footer.addStretch(1)
-        footer.addWidget(self._quit_btn)
+        footer.addWidget(self._quit_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(footer)
 
-    def _make_preset_stepper_block(
+    def _make_preset_block(
         self,
         title: str,
-        stepper: WarmStepperPill,
         presets: WarmSegmentedControl,
     ) -> QVBoxLayout:
         block = QVBoxLayout()
-        block.setSpacing(6)
-        top = QHBoxLayout()
-        top.setSpacing(8)
+        block.setSpacing(5)
         lbl = QLabel(title)
         lbl.setFont(ui_font(12, QFont.Weight.Medium))
         self._title_labels.append(lbl)
-        top.addWidget(lbl)
-        top.addStretch(1)
-        top.addWidget(stepper)
-        block.addLayout(top)
+        block.addWidget(lbl)
         block.addWidget(presets)
         return block
 
@@ -937,9 +931,7 @@ class TrayPanelWindow(QWidget):
         self._ring.set_palette(palette)
         self._btn_now.set_palette(palette)
         self._btn_pause.set_palette(palette)
-        self._interval_stepper.set_palette(palette)
         self._interval_seg.set_palette(palette)
-        self._break_stepper.set_palette(palette)
         self._break_seg.set_palette(palette)
         self._theme_seg.set_palette(palette)
         self._dnd_toggle.set_palette(palette)
@@ -958,10 +950,11 @@ class TrayPanelWindow(QWidget):
             lbl.setStyleSheet(f"color: {s_hex}; background: transparent;")
 
         self._quit_btn.setStyleSheet(
-            f"QPushButton {{ color: {m_hex}; background: transparent; border: none; padding: 2px 4px; }}"
+            f"QPushButton {{ color: {m_hex}; background: transparent; border: none; padding: 0px 2px; margin: 0px; }}"
             f"QPushButton:hover {{ color: {p_hex}; }}"
         )
-        self._refresh_status_badge_style(SchedulerState.WORKING)
+        current_state = self._last_badge_key[0] if self._last_badge_key else SchedulerState.WORKING
+        self._refresh_status_badge_style(current_state)
         self.update()
 
     def _refresh_status_badge_style(self, state: SchedulerState) -> None:
@@ -992,7 +985,7 @@ class TrayPanelWindow(QWidget):
         self._ring.set_snapshot(snapshot)
         self._refresh_status_badge_style(snapshot.state)
         self._today_label.setText(_format_today_summary(config.today_completed, config.today_rest_seconds))
-        self._footer_hint.setText(f"每 {config.interval_minutes} 分钟远眺 {config.break_seconds} 秒 · 不抢焦点")
+        self._footer_hint.setText(f"每 {config.interval_minutes} 分钟远眺 {config.break_seconds} 秒")
 
         self._is_paused = snapshot.state == SchedulerState.PAUSED
         self._btn_pause.setText("恢复守护" if self._is_paused else "暂停 1 小时")
@@ -1003,14 +996,14 @@ class TrayPanelWindow(QWidget):
             self._hero_headline.setText("提醒已暂停 · 随时恢复")
         elif snapshot.state == SchedulerState.BREAK_ACTIVE:
             self._hero_headline.setText("请向远处眺望，放松双眼")
+        elif snapshot.state == SchedulerState.BREAK_COMPLETED:
+            self._hero_headline.setText("远眺完成 · 双眼已放松")
         elif snapshot.state == SchedulerState.SNOOZED:
             self._hero_headline.setText("已暂缓 · 稍后温柔提醒")
         else:
             self._hero_headline.setText("专注工作中 · 柔和守护")
 
-        self._interval_stepper.set_value(config.interval_minutes)
         self._interval_seg.set_value(config.interval_minutes)
-        self._break_stepper.set_value(config.break_seconds)
         self._break_seg.set_value(config.break_seconds)
         self._theme_seg.set_value(config.theme_mode)
         self._dnd_toggle.set_checked_instant(config.fullscreen_dnd)
@@ -1024,25 +1017,77 @@ class TrayPanelWindow(QWidget):
         self.update()
 
     def toggle_near_tray(self, tray_rect: QRect | None = None) -> None:
-        if self.isVisible() and not self.isMinimized():
+        is_minimized = self.isMinimized() or (
+            self.internalWinId() != 0 and is_window_iconic(int(self.internalWinId()))
+        )
+        if self.isVisible() and not is_minimized:
             self.hide()
             self._last_hide_monotonic = time.monotonic()
             return
         # Guard against clicking the tray icon right after WindowDeactivate closed it
-        if not self.isMinimized() and time.monotonic() - self._last_hide_monotonic < 0.25:
+        if not is_minimized and time.monotonic() - self._last_hide_monotonic < 0.25:
             return
         self.show_near_tray(tray_rect)
 
+    def _rebuild_native_window(self, target_screen=None) -> None:
+        """Rebuild the top-level native HWND cleanly for the target monitor & DPI.
+
+        On Windows 10/11 + Qt6, minimizing or moving a hidden frameless
+        WA_TranslucentBackground (WS_EX_LAYERED) Tool window across monitors with
+        different DPI scaling can desynchronize its QBackingStore and hit-test
+        coordinates. Rebuilding the native handle before showing guarantees crisp
+        rendering and accurate clicks at the target screen's exact DPR.
+        """
+        self._needs_native_recreate = False
+        self.hide()
+        self.setWindowState(Qt.WindowState.WindowNoState)
+        if sys.platform == "win32" and self.internalWinId():
+            self.destroy(True, False)
+        full_w = self.CARD_W + self.SHADOW_MARGIN * 2
+        full_h = self.CARD_H + self.SHADOW_MARGIN * 2
+        self.setFixedSize(full_w, full_h)
+        self.resize(full_w, full_h)
+        if target_screen is not None:
+            self.winId()
+            if self.windowHandle() is not None:
+                self.windowHandle().setScreen(target_screen)
+
+    def _resolve_tray_screen(self, tray_rect: QRect | None):
+        """Always anchor the tray flyout to the monitor hosting the system tray."""
+        if tray_rect is not None and not tray_rect.isEmpty():
+            tray_screen = QGuiApplication.screenAt(tray_rect.center())
+            if tray_screen is not None:
+                return tray_screen
+        return QGuiApplication.primaryScreen() or QGuiApplication.screenAt(QCursor.pos())
+
     def show_near_tray(self, tray_rect: QRect | None = None) -> None:
+        self._minimize_collapse_timer.stop()
+        screen = self._resolve_tray_screen(tray_rect)
+        screen_key = (
+            (screen.name(), round(float(screen.devicePixelRatio() or 1.0), 3))
+            if screen is not None
+            else None
+        )
+        win_id = int(self.internalWinId()) if self.internalWinId() else 0
+        was_iconic = bool(win_id and is_window_iconic(win_id))
+        screen_changed = (
+            self._last_screen_key is not None
+            and screen_key is not None
+            and screen_key != self._last_screen_key
+        )
+        if self._needs_native_recreate or self.isMinimized() or was_iconic or screen_changed:
+            self._rebuild_native_window(target_screen=screen)
+        elif screen is not None and self.windowHandle() is not None:
+            self.windowHandle().setScreen(screen)
+        if screen_key is not None:
+            self._last_screen_key = screen_key
+
         was_visible = self.isVisible() and not self.isMinimized()
-        anchor = tray_rect.center() if (tray_rect and not tray_rect.isEmpty()) else QCursor.pos()
-        screen = QGuiApplication.screenAt(anchor) or QGuiApplication.primaryScreen()
         if screen is not None:
             avail = screen.availableGeometry()
-            # Default: anchor nicely near bottom-right above Windows 11 taskbar
-            target_x = anchor.x() - self.width() // 2
-            if tray_rect is None or tray_rect.isEmpty() or anchor.x() <= avail.left():
-                target_x = avail.right() - self.width() + self.SHADOW_MARGIN - 12
+            # Always dock cleanly at the bottom-right corner above the taskbar,
+            # matching native Windows Quick Settings / notification flyouts.
+            target_x = avail.right() - self.width() + self.SHADOW_MARGIN - 12
             target_y = avail.bottom() - self.height() + self.SHADOW_MARGIN - 10
 
             min_x = avail.left() - self.SHADOW_MARGIN + 8
@@ -1062,10 +1107,13 @@ class TrayPanelWindow(QWidget):
                 )
 
         # Always clear any Windows minimize state (e.g. Win+D / Show Desktop) before showing
-        self._minimize_collapse_timer.stop()
+        grabber = QWidget.mouseGrabber()
+        if grabber is not None:
+            grabber.releaseMouse()
         self._last_show_monotonic = time.monotonic()
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.setEnabled(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.showNormal()
         self.raise_()
         force_foreground_window(int(self.winId()))
@@ -1076,11 +1124,34 @@ class TrayPanelWindow(QWidget):
         self.update()
 
     def _collapse_from_minimize(self) -> None:
-        if not self.isMinimized():
+        win_id = int(self.internalWinId()) if self.internalWinId() else 0
+        if not self.isMinimized() and not (win_id and is_window_iconic(win_id)):
             return
+        self._needs_native_recreate = True
         self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.hide()
         self._last_hide_monotonic = 0.0
+
+    def nativeEvent(self, eventType, message):  # type: ignore[override]
+        if sys.platform == "win32" and eventType in (b"windows_generic_MSG", "windows_generic_MSG"):
+            try:
+                msg = wintypes.MSG.from_address(int(message))
+                # WM_SYSCOMMAND (0x0112) + SC_MINIMIZE (0xF020): hide cleanly instead of minimizing
+                if msg.message == 0x0112 and (msg.wParam & 0xFFF0) == 0xF020:
+                    self._needs_native_recreate = False
+                    self.hide()
+                    self._last_hide_monotonic = 0.0
+                    return True, 0
+                # WM_SIZE (0x0005) + SIZE_MINIMIZED (1): Win+D / ShowWindow(SW_MINIMIZE) bypassed SC_MINIMIZE
+                if msg.message == 0x0005 and msg.wParam == 1:
+                    self._needs_native_recreate = True
+                    self._minimize_collapse_timer.start()
+                # WM_DPICHANGED (0x02E0): schedule clean layered HWND rebuild on next show
+                if msg.message == 0x02E0:
+                    self._needs_native_recreate = True
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
 
     def changeEvent(self, event: QEvent) -> None:  # type: ignore[override]
         ev_type = event.type()
